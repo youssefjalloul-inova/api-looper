@@ -17,6 +17,8 @@ Works with **Kimi (Moonshot)**, **OpenAI**, **OpenRouter**, **DeepSeek**, **Goog
 | `token_usage` | Shows tokens sent through API Looper today, this month or all time, broken down by model. Tracked only on your computer. |
 | `check_balance` | Reads your balance or spend straight from the provider (Kimi, DeepSeek, OpenRouter) and links to your billing dashboard. |
 
+**No paying twice.** If the same model gets the exact same prompt, system text and settings within 10 minutes, `delegate_to_model` returns the saved answer instead of calling your API again. Pass `fresh: true` to skip the cache. The cache lives in memory only and clears when Claude Desktop restarts.
+
 ## Install
 
 1. Download [`api-looper.mcpb`](https://github.com/youssefjalloul-inova/api-looper/raw/main/dist/api-looper.mcpb).

@@ -8,6 +8,7 @@ import { z } from "zod";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createCache, cacheKey } from "./cache.js";
 
 // ---------- Config (filled in by Claude Desktop from the extension settings) ----------
 const PRESETS = {
@@ -132,6 +133,8 @@ async function complete({ model, system, prompt, max_tokens, temperature }) {
 }
 
 // ---------- MCP server ----------
+const answerCache = createCache(); // same request within 10 minutes → saved answer, no new API call
+
 const server = new McpServer({ name: "api-looper", version: "1.0.0" });
 
 const fail = (text) => ({ content: [{ type: "text", text }], isError: true });
@@ -150,7 +153,8 @@ server.registerTool(
       `Send a self-contained task to ${preset.label} (billed to the user's own API key, not their Claude plan) and get the answer back. ` +
       "Use it for drafting, rewriting, summarising, translating, bulk variations, first-pass code, or a second opinion — " +
       "work that doesn't need Claude's judgement. The other model sees ONLY what you put in `prompt` and `system`, " +
-      "so include all needed context. Review its output before using it." +
+      "so include all needed context. Review its output before using it. " +
+      "Identical requests (same model, prompt, system and settings) within 10 minutes return the saved answer for free; pass `fresh: true` to force a new call." +
       (DEFAULT_MODEL ? ` Default model: ${DEFAULT_MODEL}.` : " No default model is set; pass `model` (call list_models to see options)."),
     inputSchema: {
       prompt: z.string().min(1).describe("The full task, with all context the model needs."),
@@ -158,13 +162,27 @@ server.registerTool(
       model: z.string().optional().describe("Model ID to use; defaults to the one set in the extension settings."),
       max_tokens: z.number().int().min(1).max(64000).optional().describe("Max output tokens (default 4096)."),
       temperature: z.number().min(0).max(2).optional(),
+      fresh: z.boolean().optional().describe("Set true to skip the 10-minute answer cache and always call the model again."),
     },
   },
-  async ({ prompt, system, model, max_tokens = 4096, temperature }) => {
+  async ({ prompt, system, model, max_tokens = 4096, temperature, fresh = false }) => {
     const problem = setupProblem();
     if (problem) return fail(problem);
     const useModel = model || DEFAULT_MODEL;
     if (!useModel) return fail("No model given and no default model set. Call list_models, then retry with `model`.");
+    const key = cacheKey({ provider: providerKey, baseUrl: BASE_URL, model: useModel, system, prompt, max_tokens, temperature });
+    if (!fresh) {
+      const hit = answerCache.get(key);
+      if (hit) {
+        const r = hit.value;
+        return {
+          content: [
+            { type: "text", text: r.text },
+            { type: "text", text: `[${preset.label} · ${useModel} · cached answer from ${Math.round(hit.ageMs / 1000)}s ago · 0 new tokens · pass fresh: true to call again]` },
+          ],
+        };
+      }
+    }
     if (BUDGET && monthTokens() >= BUDGET) {
       return fail(`Monthly token budget reached (${BUDGET.toLocaleString()} tokens). Raise it in the extension settings or wait for next month.`);
     }
@@ -172,6 +190,7 @@ server.registerTool(
     try {
       const r = await complete({ model: useModel, system, prompt, max_tokens, temperature });
       record({ ts: Date.now(), provider: providerKey, model: useModel, input: r.input, output: r.output, ms: Date.now() - started });
+      if (r.text) answerCache.set(key, r);
       const truncated = r.stop === "length" || r.stop === "max_tokens" ? " — hit max_tokens, output may be cut off" : "";
       return {
         content: [
