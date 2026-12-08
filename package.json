@@ -6,6 +6,7 @@
   "main": "server/index.js",
   "license": "MIT",
   "scripts": {
+    "test": "node --test test/*.test.js",
     "pack": "npx -y @anthropic-ai/mcpb pack . api-looper.mcpb"
   },
   "dependencies": {

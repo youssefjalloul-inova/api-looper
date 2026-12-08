@@ -8,6 +8,7 @@ import { z } from "zod";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { completeWithContinues, MAX_CONTINUES } from "./continue.js";
 
 // ---------- Config (filled in by Claude Desktop from the extension settings) ----------
 const PRESETS = {
@@ -150,7 +151,8 @@ server.registerTool(
       `Send a self-contained task to ${preset.label} (billed to the user's own API key, not their Claude plan) and get the answer back. ` +
       "Use it for drafting, rewriting, summarising, translating, bulk variations, first-pass code, or a second opinion — " +
       "work that doesn't need Claude's judgement. The other model sees ONLY what you put in `prompt` and `system`, " +
-      "so include all needed context. Review its output before using it." +
+      "so include all needed context. Review its output before using it. " +
+      `If the answer stops at max_tokens, the tool asks the model to continue (up to ${MAX_CONTINUES} times) and joins the parts.` +
       (DEFAULT_MODEL ? ` Default model: ${DEFAULT_MODEL}.` : " No default model is set; pass `model` (call list_models to see options)."),
     inputSchema: {
       prompt: z.string().min(1).describe("The full task, with all context the model needs."),
@@ -170,13 +172,25 @@ server.registerTool(
     }
     const started = Date.now();
     try {
-      const r = await complete({ model: useModel, system, prompt, max_tokens, temperature });
-      record({ ts: Date.now(), provider: providerKey, model: useModel, input: r.input, output: r.output, ms: Date.now() - started });
-      const truncated = r.stop === "length" || r.stop === "max_tokens" ? " — hit max_tokens, output may be cut off" : "";
+      let callStarted = started;
+      const r = await completeWithContinues(complete, { model: useModel, system, prompt, max_tokens, temperature }, {
+        // One ledger line per API call, so token counts stay exact.
+        onCall: (part, i) => {
+          record({ ts: Date.now(), provider: providerKey, model: useModel, input: part.input, output: part.output, stop: part.stop ?? null, ...(i > 0 && { continuation: i }), ms: Date.now() - callStarted });
+          callStarted = Date.now();
+        },
+        canContinue: () => !(BUDGET && monthTokens() >= BUDGET),
+      });
+      const parts = r.continues ? ` · joined ${r.continues + 1} parts` : "";
+      const truncated = r.cutOff
+        ? r.continues >= MAX_CONTINUES
+          ? ` — still at max_tokens after ${MAX_CONTINUES} continues, output may be cut off`
+          : " — hit max_tokens, output may be cut off"
+        : "";
       return {
         content: [
           { type: "text", text: r.text || "(empty response)" },
-          { type: "text", text: `[${preset.label} · ${useModel} · ${r.input.toLocaleString()} in / ${r.output.toLocaleString()} out tokens · ${((Date.now() - started) / 1000).toFixed(1)}s${truncated}]` },
+          { type: "text", text: `[${preset.label} · ${useModel} · ${r.input.toLocaleString()} in / ${r.output.toLocaleString()} out tokens · ${((Date.now() - started) / 1000).toFixed(1)}s${parts}${truncated}]` },
         ],
       };
     } catch (e) {

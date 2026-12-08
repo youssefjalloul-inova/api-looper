@@ -34,7 +34,8 @@ Works with **Kimi (Moonshot)**, **OpenAI**, **OpenRouter**, **DeepSeek**, **Goog
 
 - Ask Claude **"check my API balance"** or **"show my token usage this month"**.
 - Every delegated reply ends with a line like `[Moonshot (Kimi) · kimi-k2 · 1,240 in / 860 out tokens · 4.2s]`.
-- Your provider's dashboard has the full history. The usage log is in `~/.api-looper/usage.jsonl`.
+- Your provider's dashboard has the full history. The usage log is in `~/.api-looper/usage.jsonl` (one line per API call, with the `stop` reason).
+- If an answer stops at `max_tokens`, `delegate_to_model` asks the model to continue (up to 3 times) and joins the parts into one answer.
 
 Nothing is spent until Claude actually delegates a task, so if you see no spend yet, ask Claude to use your model for something.
 
