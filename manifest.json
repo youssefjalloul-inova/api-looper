@@ -42,6 +42,10 @@
       "description": "Send a task to the model on your API key and get the answer back."
     },
     {
+      "name": "check_key",
+      "description": "Check your API key works. Free, cached once per session."
+    },
+    {
       "name": "list_models",
       "description": "List the model IDs your API key can use."
     },

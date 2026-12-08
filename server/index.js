@@ -96,6 +96,25 @@ async function listModels() {
   return ids.sort();
 }
 
+// ---------- Free key check, at most once per session ----------
+// Uses GET /models, which costs no tokens. The result is cached for the life of
+// this server process (one Claude Desktop session), so repeat checks are free and instant.
+let keyCheck = null;
+function verifyKey() {
+  keyCheck ??= listModels()
+    .then((ids) => ({ ok: true, models: ids.length, at: new Date().toISOString() }))
+    .catch((e) => {
+      keyCheck = null; // let a later call retry after a failure (e.g. network blip)
+      return { ok: false, error: e.message, status: e.status };
+    });
+  return keyCheck;
+}
+
+// Short "is it working?" prompts. These are answered by the free key check
+// instead of a paid completion.
+const PING_RE = /^\s*(ping|test(ing)?|hi|hello|hey|health ?check|are you (there|working|alive)|(just )?(reply|respond|answer|say)( back)?( with)?( only)?( the word)? ["'`]?(ok|okay|pong|yes|hi|ready|test)["'`]?)[\s.!?]*$/i;
+const isPing = (prompt) => prompt.length <= 60 && PING_RE.test(prompt);
+
 async function complete({ model, system, prompt, max_tokens, temperature }) {
   if (preset.kind === "anthropic") {
     const body = await http(`${BASE_URL}/messages`, {
@@ -150,7 +169,8 @@ server.registerTool(
       `Send a self-contained task to ${preset.label} (billed to the user's own API key, not their Claude plan) and get the answer back. ` +
       "Use it for drafting, rewriting, summarising, translating, bulk variations, first-pass code, or a second opinion — " +
       "work that doesn't need Claude's judgement. The other model sees ONLY what you put in `prompt` and `system`, " +
-      "so include all needed context. Review its output before using it." +
+      "so include all needed context. Review its output before using it. " +
+      "Do NOT send a test or ping prompt to check the key — call check_key instead (free, no tokens)." +
       (DEFAULT_MODEL ? ` Default model: ${DEFAULT_MODEL}.` : " No default model is set; pass `model` (call list_models to see options)."),
     inputSchema: {
       prompt: z.string().min(1).describe("The full task, with all context the model needs."),
@@ -165,6 +185,14 @@ server.registerTool(
     if (problem) return fail(problem);
     const useModel = model || DEFAULT_MODEL;
     if (!useModel) return fail("No model given and no default model set. Call list_models, then retry with `model`.");
+    if (isPing(prompt)) {
+      // Answer key/health pings for free instead of paying for a tiny completion.
+      const k = await verifyKey();
+      if (!k.ok) return fail(`Key check failed: ${k.error}`);
+      return {
+        content: [{ type: "text", text: `OK — ${preset.label} key works (${k.models} models visible, checked ${k.at}). This looked like a test ping, so no model was called and no tokens were used. Use check_key for future checks.` }],
+      };
+    }
     if (BUDGET && monthTokens() >= BUDGET) {
       return fail(`Monthly token budget reached (${BUDGET.toLocaleString()} tokens). Raise it in the extension settings or wait for next month.`);
     }
@@ -186,6 +214,28 @@ server.registerTool(
         : e.name === "TimeoutError" ? " The request took over 5 minutes." : "";
       return fail(`${e.message}${hint}`);
     }
+  }
+);
+
+server.registerTool(
+  "check_key",
+  {
+    title: "Check the API key works (free)",
+    description:
+      `Confirm the ${preset.label} API key is set and accepted. Costs no tokens: it lists models once per session and caches the answer. ` +
+      "Use this instead of sending a test prompt through delegate_to_model.",
+    inputSchema: {},
+    annotations: { readOnlyHint: true },
+  },
+  async () => {
+    const problem = setupProblem();
+    if (problem) return fail(problem);
+    const k = await verifyKey();
+    if (!k.ok) {
+      const hint = k.status === 401 ? " Check the API key in the extension settings." : "";
+      return fail(`Key check failed: ${k.error}${hint}`);
+    }
+    return { content: [{ type: "text", text: `OK — ${preset.label} key works. ${k.models} models visible. Checked ${k.at} (cached for this session, 0 tokens).` }] };
   }
 );
 
