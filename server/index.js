@@ -8,6 +8,7 @@ import { z } from "zod";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { PROJECTS, resolveProject, cacheTokens, ledgerEntry } from "./project.js";
 
 // ---------- Config (filled in by Claude Desktop from the extension settings) ----------
 const PRESETS = {
@@ -111,6 +112,7 @@ async function complete({ model, system, prompt, max_tokens, temperature }) {
       text: (body.content ?? []).filter((c) => c.type === "text").map((c) => c.text).join(""),
       input: body.usage?.input_tokens ?? 0,
       output: body.usage?.output_tokens ?? 0,
+      ...cacheTokens(body.usage),
       stop: body.stop_reason,
     };
   }
@@ -127,6 +129,7 @@ async function complete({ model, system, prompt, max_tokens, temperature }) {
     text: choice?.message?.content ?? "",
     input: body.usage?.prompt_tokens ?? 0,
     output: body.usage?.completion_tokens ?? 0,
+    ...cacheTokens(body.usage),
     stop: choice?.finish_reason,
   };
 }
@@ -158,9 +161,13 @@ server.registerTool(
       model: z.string().optional().describe("Model ID to use; defaults to the one set in the extension settings."),
       max_tokens: z.number().int().min(1).max(64000).optional().describe("Max output tokens (default 4096)."),
       temperature: z.number().min(0).max(2).optional(),
+      project: z.enum(PROJECTS).optional().describe(
+        "Project this call is for, used to tag usage. If left out, it comes from the folder of the first input file, else 'untagged'."),
+      input_files: z.array(z.string()).optional().describe(
+        "Optional paths of the files this task is about. Used only to guess the project tag; the files are not read or sent."),
     },
   },
-  async ({ prompt, system, model, max_tokens = 4096, temperature }) => {
+  async ({ prompt, system, model, max_tokens = 4096, temperature, project, input_files }) => {
     const problem = setupProblem();
     if (problem) return fail(problem);
     const useModel = model || DEFAULT_MODEL;
@@ -171,12 +178,13 @@ server.registerTool(
     const started = Date.now();
     try {
       const r = await complete({ model: useModel, system, prompt, max_tokens, temperature });
-      record({ ts: Date.now(), provider: providerKey, model: useModel, input: r.input, output: r.output, ms: Date.now() - started });
+      const tag = resolveProject(project, input_files);
+      record(ledgerEntry({ ts: Date.now(), provider: providerKey, model: useModel, result: r, ms: Date.now() - started, project: tag }));
       const truncated = r.stop === "length" || r.stop === "max_tokens" ? " — hit max_tokens, output may be cut off" : "";
       return {
         content: [
           { type: "text", text: r.text || "(empty response)" },
-          { type: "text", text: `[${preset.label} · ${useModel} · ${r.input.toLocaleString()} in / ${r.output.toLocaleString()} out tokens · ${((Date.now() - started) / 1000).toFixed(1)}s${truncated}]` },
+          { type: "text", text: `[${preset.label} · ${useModel} · project ${tag} · ${r.input.toLocaleString()} in / ${r.output.toLocaleString()} out tokens · ${((Date.now() - started) / 1000).toFixed(1)}s${truncated}]` },
         ],
       };
     } catch (e) {
