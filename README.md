@@ -13,6 +13,7 @@ Works with **Kimi (Moonshot)**, **OpenAI**, **OpenRouter**, **DeepSeek**, **Goog
 | Tool | What it does |
 |---|---|
 | `delegate_to_model` | Sends a self-contained task to your model and returns the answer, with the tokens used shown on every reply. |
+| `check_key` | Confirms your key works. Free: it lists models once per session and caches the answer, so no tokens are spent. |
 | `list_models` | Lists the model IDs your key can use. |
 | `token_usage` | Shows tokens sent through API Looper today, this month or all time, broken down by model. Tracked only on your computer. |
 | `check_balance` | Reads your balance or spend straight from the provider (Kimi, DeepSeek, OpenRouter) and links to your billing dashboard. |
@@ -35,6 +36,8 @@ Works with **Kimi (Moonshot)**, **OpenAI**, **OpenRouter**, **DeepSeek**, **Goog
 - Ask Claude **"check my API balance"** or **"show my token usage this month"**.
 - Every delegated reply ends with a line like `[Moonshot (Kimi) · kimi-k2 · 1,240 in / 860 out tokens · 4.2s]`.
 - Your provider's dashboard has the full history. The usage log is in `~/.api-looper/usage.jsonl`.
+
+Key checks are free. Short test prompts sent to `delegate_to_model` (like "ping" or "reply OK") are answered by the free key check, so they never reach the paid API.
 
 Nothing is spent until Claude actually delegates a task, so if you see no spend yet, ask Claude to use your model for something.
 
